@@ -9,8 +9,8 @@
 每次正式完整存檔成功後，由執行存檔的遊戲對話依AGENTS.md匯入九份同批來源，提交全部新增來源封包及manifest，通過資料與來源雜湊檢查後發布。匯入指令如下。
 
 ```sh
-node scripts/import-sources.mjs --sources 本批MD資料夾 --previous 上版latest.json --output data/latest.json
-node scripts/check-gh-sync.mjs 上版latest.json data/latest.json
+node scripts/import-sources.mjs --sources 本批MD資料夾 --previous 最新main.json --published-baseline 最後成功發布.json --output data/latest.json
+node scripts/check-gh-sync.mjs 最後成功發布.json data/latest.json
 node scripts/check-source-snapshot.mjs data/latest.json
 ```
 

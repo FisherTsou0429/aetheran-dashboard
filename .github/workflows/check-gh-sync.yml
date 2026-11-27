@@ -31,19 +31,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            # Last verified deployment before this workflow started publishing Pages.
-            initial_verified="4fb2424b54df917f5147a95323e17437705e23e2"
-            published="$(gh api --method GET \
-              "repos/$GITHUB_REPOSITORY/actions/workflows/check-gh-sync.yml/runs" \
-              -f branch=main -f status=success -f per_page=1 \
-              --jq '.workflow_runs[0].head_sha // empty')"
-            baseline="$initial_verified"
-            if [[ -n "$published" ]] && git merge-base --is-ancestor "$initial_verified" "$published"; then
-              baseline="$published"
-            fi
-          else
-            baseline="$(git rev-parse refs/remotes/origin/main)"
+          # Use the same published baseline for candidate and main runs.
+          initial_verified="4fb2424b54df917f5147a95323e17437705e23e2"
+          published="$(gh api --method GET \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/check-gh-sync.yml/runs" \
+            -f branch=main -f status=success -f per_page=1 \
+            --jq '.workflow_runs[0].head_sha // empty')"
+          baseline="$initial_verified"
+          if [[ -n "$published" ]] && git merge-base --is-ancestor "$initial_verified" "$published"; then
+            baseline="$published"
           fi
 
           if ! git merge-base --is-ancestor "$baseline" HEAD; then

@@ -34,6 +34,8 @@ for (const number of numbers) {
   batch.files[number] = candidates[0];
 }
 const previous = JSON.parse((await readFile(previousPath, 'utf8')).replace(/^\uFEFF/, ''));
+const publishedPath = resolve(option('--published-baseline', previousPath));
+const published = JSON.parse((await readFile(publishedPath, 'utf8')).replace(/^\uFEFF/, ''));
 const earlierPoint = previous.snapshot.gameDay * 1440 + Number(previous.snapshot.gameTime.slice(0, 2)) * 60 + Number(previous.snapshot.gameTime.slice(3));
 if (newest < earlierPoint) throw new Error('來源時點早於已發布快照，已中止。');
 const data = structuredClone(previous);
@@ -81,13 +83,14 @@ data.sync.dashboardReview = { id: `SOURCE-${version}-${data.sourceManifest.conte
 const arrays = { timeline: 'timelineIds', quests: 'questIds', inventory: 'inventoryIds', commitments: 'commitmentIds', research: 'researchIds', characters: 'characterIds', equipment: 'equipmentIds', prices: 'priceIds', logistics: 'logisticsIds', workforce: 'workforceIds', sidelines: 'sidelineIds', npcs: 'npcIds' };
 const changeSet = {};
 for (const [key, receipt] of Object.entries(arrays)) {
-  const old = new Map((previous[key] || []).map(row => [row.id, JSON.stringify(row)]));
+  const old = new Map((published[key] || []).map(row => [row.id, JSON.stringify(row)]));
   changeSet[receipt] = (data[key] || []).filter(row => JSON.stringify(row) !== old.get(row.id)).map(row => row.id);
 }
-changeSet.movementIds = [];
+const oldMovements = new Map((published.inventoryLedger?.movements || []).map(row => [row.id, JSON.stringify(row)]));
+changeSet.movementIds = (data.inventoryLedger?.movements || []).filter(row => JSON.stringify(row) !== oldMovements.get(row.id)).map(row => row.id);
 if (!changeSet.timelineIds.length) changeSet.noImportantEvents = true;
-changeSet.overviewFields = [...new Set([...Object.keys(previous.hero || {}), ...Object.keys(data.hero)])].filter(key => JSON.stringify(previous.hero?.[key]) !== JSON.stringify(data.hero[key])).map(key => `hero.${key}`);
-if (JSON.stringify(previous.currentScene) !== JSON.stringify(data.currentScene)) changeSet.overviewFields.push('currentScene');
+changeSet.overviewFields = [...new Set([...Object.keys(published.hero || {}), ...Object.keys(data.hero)])].filter(key => JSON.stringify(published.hero?.[key]) !== JSON.stringify(data.hero[key])).map(key => `hero.${key}`);
+if (JSON.stringify(published.currentScene) !== JSON.stringify(data.currentScene)) changeSet.overviewFields.push('currentScene');
 data.sync.changeSet = changeSet;
 await writeFile(destination, JSON.stringify(data, null, 2) + '\n');
 console.log(`已匯入 ${version} 第${batch.day}日 ${batch.time}，九份來源完整保留；來源內容雜湊 ${data.sourceManifest.contentHash}`);
