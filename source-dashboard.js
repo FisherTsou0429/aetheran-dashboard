@@ -1,205 +1,85 @@
-/* Source-backed archive. Displayed facts always retain their source layer. */
 "use strict";
 window.SourceDashboard = (() => {
- const cache = new Map();
- let generation = 0;
- let scope = 'latest';
- let offset = 0;
- let lastKey = '';
- let selectedSection = '';
- let selectedQuest = '';
- let previousPage = '';
- const PAGE_SIZE = 40;
- const routing = {
-  overview: ['06'], characters: ['06', '03'], equipment: ['23', '06'], inventory: ['23', '20'],
-  prices: ['20'], quests: ['06', '20'], 'player-commissions': ['06', '08'], research: ['08'],
-  logistics: ['21'], workforce: ['21'], sidelines: ['22'], npcs: ['12', '03'],
-  commitments: ['06', '08', '22'], timeline: ['20', '06'], properties: ['07'], travel: ['23'],
-  sources: ['03', '06', '07', '08', '12', '20', '21', '22', '23']
- };
- const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
- const number = value => Number(value).toLocaleString('zh-TW');
- const markdownText = value => escape(value).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
-
- function splitRecords(text, document) {
-  const lines = text.replace(/\r/g, '').split('\n');
-  const records = [];
-  let heading = document.title;
-  let version = '';
-  let historical = false;
-  let headers = [];
-  let paragraph = [];
-  let startLine = 1;
-  const add = (body, line, cells = null) => {
-   if (!body.trim()) return;
-   let title = body.replace(/^[-*>\s]+/, '').split(/[。\n]/)[0];
-   if (cells) title = cells.length > 1 && /^[\dA-Z_-]+$/.test(cells[0]) ? cells.slice(0, 2).join(' · ') : cells[0];
-   records.push({ id: `${document.id}-${line}`, title: title.slice(0, 100), body, heading, version, historical, line, cells, headers: [...headers], document });
-  };
-  const flush = () => { add(paragraph.join('\n'), startLine); paragraph = []; };
-  for (let index = 0; index < lines.length; index++) {
-   const line = lines[index];
-   if (/^# (?:V\d+及更早|前版歷史|《.*?》V\d+)/.test(line) && index > 0) historical = true;
-   const header = /^(#{1,6})\s+(.+)/.exec(line);
-   if (header) {
-    flush();
-    if (header[1].length === 1) version = /V\d+/.exec(header[2])?.[0] || version;
-    heading = header[2]; headers = [];
-    continue;
-   }
-   if (/^\s*\|/.test(line)) {
-    flush();
-    const cells = line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
-    if (cells.every(cell => /^:?-+:?$/.test(cell))) continue;
-    if (!headers.length) { headers = cells; continue; }
-    add(line, index + 1, cells);
-   } else if (/^\s*[-*]\s/.test(line)) {
-    flush(); add(line, index + 1);
-   } else if (!line.trim()) {
-    flush();
-   } else {
-    if (!paragraph.length) startLine = index + 1;
-    paragraph.push(line);
-   }
-  }
-  flush();
-  return records;
+ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const fmt = value => Number(value).toLocaleString('zh-TW');
+ let context, category = '', previousPage = '', offset = 0, searchKey = '', history = false;
+ const displayed = new Map(), sourceCache = new Map();
+ const $ = id => document.getElementById(id);
+ const badge = value => `<span class="view-badge ${/完成|已付|已持有/.test(value) ? 'is-done' : /暫停|未付|待/.test(value) ? 'is-pending' : ''}">${esc(value)}</span>`;
+ const section = (title, body, link = '') => `<section class="view-section"><div class="view-section-head"><h2>${esc(title)}</h2>${link}</div>${body}</section>`;
+ const jump = (page, label) => `<button type="button" class="view-link" data-view-jump="${esc(page)}">${esc(label)}</button>`;
+ const empty = text => `<div class="view-empty">${esc(text)}</div>`;
+ const fields = row => Object.entries(row.fields || {});
+ const extra = row => row.day ? `第${row.day}日 ${row.time || ''}` : row.progress != null ? `${row.progress}% · ${row.due || ''}` : row.due || fields(row).find(([key]) => /位置|保管|職責|土地|數量|容量|車隊|階級/.test(key))?.[1] || '';
+ function name(row) { displayed.set(row.id,row); return `<button type="button" class="view-name" data-view-detail="${esc(row.id)}">${esc(row.name)}</button>`; }
+ function list(rows) { return `<div class="view-list">${rows.map(row => `<article class="view-row"><div class="view-row-name">${name(row)}<small>${esc(row.category || row.id)}</small></div><div class="view-row-meta">${esc(extra(row))}</div><div>${badge(row.status)}</div></article>`).join('')}</div>`; }
+ function cards(rows) { return `<div class="view-cards">${rows.map(row => `<article class="view-card"><div class="view-card-top">${badge(row.status)}${row.category ? `<small>${esc(row.category)}</small>` : ''}</div><h3>${name(row)}</h3>${row.id.startsWith('VL-')?`<code class="view-card-id">${esc(row.id)}</code>`:''}${row.progress != null ? `<div class="view-progress"><strong>${row.progress}<small>%</small></strong><progress max="100" value="${row.progress}" aria-label="${esc(row.name)}進度"></progress></div>` : ''}${(row.id.startsWith('VL-') ? fields(row).filter(([key])=>['階級','報酬','完成／歸檔','完成'].includes(key)) : fields(row).slice(0,3)).map(([key,value])=>`<p class="view-card-field"><span>${esc(key)}</span><b>${esc(value)}</b></p>`).join('')}<span class="view-detail-hint">點名稱查看完整明細</span></article>`).join('')}</div>`; }
+ function calendar(rows) { return `<div class="view-agenda">${rows.map(row=>`<article class="view-agenda-row"><div class="view-date"><strong>${esc(row.day || '—')}</strong><small>${esc(row.time || '未定時間')}</small></div><div>${name(row)}<p>${esc(row.fields['內容'] || '')}</p></div></article>`).join('')}</div>`; }
+ function overview(data, v) {
+  const h=data.hero;
+  return `<div class="view-stats"><div><span>可支配銅幣・艾瑟蘭</span><strong>${fmt(h.availableCopper)}</strong><small>現金 ${fmt(h.cashCopper)} · 預留 ${fmt(h.reservedCopper)}</small></div><div><span>公會階級</span><strong>A <em>級</em></strong><small>兩界公會分開記錄</small></div><div><span>執行中公會任務</span><strong>0 <em>件</em></strong><small>維蘭蒂亞 S 級已完成結算 2 件</small></div></div>`+
+  `<article class="view-scene"><div><span class="view-kicker">目前接續點</span><h2>${esc(v.scene.title)}</h2><p>${esc(v.scene.summary)}</p><small>在場：${esc(v.scene.people.join('、'))}</small></div><div class="view-scene-note">${esc(v.scene.note)}${jump('inventory','查看物品')}</div></article>`+
+  `<div class="view-two-col">${section('下一個行程',calendar(v.commitments.filter(r=>r.day).slice(0,5)),jump('commitments','全部待辦'))}${section('工程與研究',list(v.research.filter(r=>['FLAGSHIP','PLANT','LIFE-V3','U11','MANOR'].includes(r.id))),jump('research','全部研究'))}</div>`+
+  section('最新取得・洛蘭拍賣',list(v.inventory.filter(r=>/最後位置商會包廂/.test(JSON.stringify(r.fields)))),jump('inventory','全部物品'))+
+  `<div class="view-two-col">${section('待支付與待受領',list(v.commitments.filter(r=>['TODO-LAKE','TODO-MANOR-MID','TODO-HONOR','TODO-GRAY'].includes(r.id))))}${section('最近事件',list(v.timeline.slice(-4).reverse()),jump('timeline','查看時間軸'))}</div>`;
  }
-
- async function loadSource(document) {
-  if (!cache.has(document.sha256)) {
-   const pending = (async () => {
-    const response = await fetch(document.path, { cache: 'force-cache' });
-    if (!response.ok) throw new Error(`來源${document.id} HTTP ${response.status}`);
-    const packet = await response.json();
-    if (packet.encoding !== 'gzip-base64' || packet.sha256 !== document.sha256) throw new Error(`來源${document.id}封包格式或版本不符`);
-    const compressed = Uint8Array.from(atob(packet.text), char => char.charCodeAt(0));
-    const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
-    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-    const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
-    if (hash !== document.sha256) throw new Error(`來源${document.id}內容校驗失敗`);
-    const text = new TextDecoder().decode(bytes);
-    if (text.length !== document.characters) throw new Error(`來源${document.id}內容長度不符`);
-    return { text, records: splitRecords(text, document) };
-   })();
-   cache.set(document.sha256, pending);
-   pending.catch(() => cache.delete(document.sha256));
-  }
-  return cache.get(document.sha256);
+ function rowsFor(data,page) {
+  const v=data.dashboard;
+  if(page==='travel')return v.inventory;
+  if(page==='equipment')return v.inventory.filter(r=>/空間道具|魔導器物|首飾/.test(r.category));
+  if(page==='player-commissions')return v.commitments.filter(r=>/RESEARCHERS|MANOR|REPORT|CLOTHES|DELIVERY/.test(r.id));
+  if(page==='timeline')return history?(data.timeline||[]).filter(r=>!r.id.startsWith('EV-SOURCE-')).map(r=>({id:r.id,name:r.title||r.name||r.id,status:'歷史紀錄',day:r.day,time:r.time,category:'早期事件',fields:Object.fromEntries(Object.entries(r).filter(([k])=>!['id','title','name','day','time'].includes(k)).map(([k,v])=>[k,typeof v==='object'?JSON.stringify(v):v])),source:r.source})):[...v.timeline].reverse();
+  return v[page]||[];
  }
-
- function bodyHTML(row) {
-  if (row.cells) return '<dl class="source-fields">' + row.cells.map((cell, index) => '<div><dt>' + markdownText(row.headers[index] || `欄位${index + 1}`) + '</dt><dd>' + markdownText(cell) + '</dd></div>').join('') + '</dl>';
-  return '<p class="source-text">' + markdownText(row.body) + '</p>';
+ function showDetail(row) {
+  $('inventory-dialog-title').textContent=row.name;
+  const doc=context.data.sourceManifest.documents.find(d=>d.id===row.source);
+  $('inventory-dialog-body').innerHTML=`<div class="view-dialog-meta">${badge(row.status)}<code>${esc(row.id)}</code></div><dl class="view-fields">${fields(row).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>${row.owner?`<p class="view-footnote">權屬口徑：${esc(row.owner)}</p>`:''}<p class="view-footnote">核對時點：第${context.data.dashboard.gameDay}日 ${esc(context.data.dashboard.gameTime)}${doc?` · 來源${doc.id} ${esc(doc.title)}${row.line?`，第${row.line}行`:''}`:''}</p>${doc?`<button type="button" class="small-btn" data-source-view="${doc.id}" ${row.line?`data-source-line="${row.line}"`:''}>查閱來源原文</button>`:''}`;
+  $('inventory-dialog').showModal();
  }
- function card(row) {
-  return '<article class="source-record"><button type="button" class="source-record-title" data-source-record="' + escape(row.id) + '">' + markdownText(row.title) + '</button><div class="source-record-meta">' + escape(row.heading) + ' · 來源' + row.document.id + ' · ' + escape(row.version || 'V251') + (row.historical ? ' · 沿用／歷史原文' : ' · 本批資料') + '</div></article>';
+ async function loadSource(doc) {
+  if(!sourceCache.has(doc.path))sourceCache.set(doc.path,(async()=>{const r=await fetch(doc.path,{cache:'no-store'});if(!r.ok)throw Error('來源讀取失敗');const p=await r.json();return await new Response(new Blob([Uint8Array.from(atob(p.text),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).text();})());
+  try{return await sourceCache.get(doc.path);}catch(e){sourceCache.delete(doc.path);throw e;}
  }
- function sourceSelector(manifest, ids) {
-  return '<div class="source-links">' + ids.map(id => {
-   const doc = manifest.documents.find(row => row.id === id);
-   return '<button type="button" class="small-btn" data-source-download="' + id + '">下載來源' + id + ' · ' + escape(doc.title) + '</button>';
-  }).join('') + '</div>';
+ function sources(data) { return '<p class="view-intro">九份完整原文與歷史附錄保留在這裡，供核對與下載。</p><div class="view-cards">'+data.sourceManifest.documents.map(d=>`<article class="view-card"><span class="view-kicker">來源 ${d.id}</span><h3>${esc(d.title)}</h3><p class="view-footnote">${esc(d.name)}</p><div class="view-actions"><button class="small-btn" data-source-view="${d.id}">查閱原文</button><button class="small-btn" data-source-download="${d.id}">下載MD</button></div></article>`).join('')+'</div>'; }
+ function render(next) {
+  context=next;const {data,page,query}=next,v=data.dashboard;
+  $('quest-category-filter').hidden=true;$('quest-priority').hidden=true;$('notice').hidden=true;
+  $('dashboard-toolbar').hidden=['overview','sources','characters'].includes(page);
+  if(!v||v.sourceHash!==data.sourceManifest.contentHash){$('content').innerHTML=empty('現況清單尚未完成核對，請先查閱來源檔案。')+sources(data);return;}
+  if(previousPage!==page){category='';offset=0;history=false;$('status-filter').value='';previousPage=page;}
+  if(page==='overview'){$('content').innerHTML=overview(data,v);return;}
+  if(page==='sources'){$('content').innerHTML=sources(data);return;}
+  if(page==='characters'){$('content').innerHTML=section('澈・角色現況',cards([{id:'HERO',name:'澈',status:'健康無傷',source:'06',fields:{'身分':data.hero.identity,'公會階級':'艾瑟蘭A／維蘭蒂亞A','身體狀態':'整夜未眠；已午餐','爵位':'世襲赤狼伯爵；東境榮譽伯爵未受領'}},{id:'ABILITY',name:'既有能力',status:'歷史能力延續',source:'06',fields:{'能力':'現代網購、異世界收購、無限空間、任何武器完美駕馭','其他能力':'深度鑑定與其他已確立能力依來源06；不新增或重置','魔法成果':'已解析知識不等於已學會術式'}}]))+section('A → S 晉升',cards([{id:'ADV',name:'艾瑟蘭晉升進度',status:'確認下限',source:'06',fields:{'合格任務':'11／90','困難任務':'9／25','跨界任務':'維蘭蒂亞兩件S級分開記錄，不混算'}}]));return;}
+  const all=rowsFor(data,page),statuses=[...new Set(all.map(r=>r.status))],select=$('status-filter'),value=select.value;
+  select.innerHTML='<option value="">所有狀態</option>'+statuses.map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('');select.value=statuses.includes(value)?value:'';
+  const groups=[...new Set(all.map(r=>r.category).filter(Boolean))];
+  let chips=groups.length>1?`<div class="view-chips" role="group" aria-label="分類篩選"><button type="button" data-view-category="" aria-pressed="${!category}">全部 <small>${all.length}</small></button>${groups.map(g=>`<button type="button" data-view-category="${esc(g)}" aria-pressed="${category===g}">${esc(g)} <small>${all.filter(r=>r.category===g).length}</small></button>`).join('')}</div>`:'';
+  let pre='';
+  if(page==='quests'){chips='<div class="view-chips" role="group" aria-label="任務四區篩選"><button data-view-category="" aria-pressed="'+!category+'">全部</button>'+['一般公會委託','夢想小隊專屬委託','夢想飛天號專屬急件運輸','隊伍招募／遠征徵人'].map(n=>`<button data-view-category="${n}" aria-pressed="${category===n}">${n} <small>${all.filter(r=>r.category===n).length}</small></button>`).join('')+'</div>';pre='<div class="view-two-col"><section class="view-focus"><h2>正在進行 <strong>0</strong></h2><p>目前沒有已接取、未完成的公會任務。</p></section><section class="view-focus"><h2>正在接洽 <strong>0</strong></h2><p>最新來源未列新的接洽中公會任務。</p></section></div>';}
+  if(['inventory','equipment','travel'].includes(page))pre='<p class="view-intro">依物品名稱查找；點名稱查看數量、規格、權屬與位置。同名不同批次分列，容器與內容不重複加總。</p>';
+  if(page==='research')pre='<p class="view-intro">每案獨立追蹤；完成、暫停及未委託分開顯示。</p>';
+  if(['logistics','workforce'].includes(page))pre='<p class="view-intro">營運配置與最後可核報表分開；較早報表保留原日期，不推算當日收入。</p>';
+  if(page==='player-commissions')pre='<p class="view-intro">來源已記錄的受託工作與交付安排；公會正式任務另列。</p>';
+  if(page==='timeline')pre=`<div class="view-chips"><button data-view-history="false" aria-pressed="${!history}">第${v.gameDay}日重點事件</button><button data-view-history="true" aria-pressed="${history}">早期已建事件</button></div><p class="view-intro">點事件查看經過、結果與交易資料。更早逐字歷史可至「來源全文」查閱。</p>`;
+  const key=[page,query,category,select.value,history].join('|');if(key!==searchKey){offset=0;searchKey=key;}
+  const rows=all.filter(r=>(!category||r.category===category)&&(!select.value||r.status===select.value)&&(!query||JSON.stringify(r).toLocaleLowerCase().includes(query.toLocaleLowerCase()))),shown=rows.slice(offset,offset+48);
+  const content=['research','properties','logistics','workforce','sidelines','player-commissions','quests'].includes(page)?cards(shown):page==='commitments'?calendar(shown):list(shown);
+  const pagination=rows.length>48?`<div class="view-pagination"><button class="small-btn" data-view-page="-48" ${offset===0?'disabled':''}>上一頁</button><span>${offset+1}–${Math.min(offset+48,rows.length)} / ${rows.length}</span><button class="small-btn" data-view-page="48" ${offset+48>=rows.length?'disabled':''}>下一頁</button></div>`:'';
+  $('content').innerHTML=pre+chips+`<div class="view-result-count">${rows.length} 項${category?' · '+esc(category):''}</div>`+(rows.length?content:empty('此分類目前沒有符合條件的項目。'))+pagination;
  }
- function overview(data) {
-  const hero = data.hero;
-  const summary = data.sourceManifest.summary.split(/^## 最新接續[^\n]*\n/m)[1]?.split(/^## /m)[0] || data.currentScene.details;
-  return '<div class="kpi-grid">' + [
-   ['艾瑟蘭現金', number(hero.cashCopper), '銅幣，包含預留款'],
-   ['自由支配', number(hero.availableCopper), '預留 ' + number(hero.reservedCopper)],
-   ['A→S 合格進度', hero.advancement.qualified + '/' + hero.advancement.qualifiedTarget, '困難 ' + hero.advancement.hard + '/' + hero.advancement.hardTarget + '，來源為確認下限'],
-   ['完整來源', '9 份', data.snapshot.officialSave + ' · 第' + data.snapshot.gameDay + '日 ' + data.snapshot.gameTime]
-  ].map(([label, value, note]) => '<div class="kpi"><small>' + escape(label) + '</small><strong>' + escape(value) + '</strong><em>' + escape(note) + '</em></div>').join('') + '</div>' +
-  '<section class="panel"><h2>最新接續</h2><p class="source-text">' + markdownText(summary) + '</p></section>' +
-  '<div class="source-shortcuts">' + [['inventory','物品與庫存'],['research','工程與研究'],['properties','產權與管家'],['sidelines','第二船塢與雙界域'],['travel','旅行收穫'],['sources','九份來源全文']].map(([id,label]) => '<button class="small-btn" type="button" data-goto="' + id + '">' + label + '</button>').join('') + '</div>' +
-  '<p class="source-coverage">來源原文完整保存，最新覆蓋優先。維蘭蒂亞與PC05-002現金各0銅，跨界帳戶各自記錄。正式存檔上傳回執及遊戲計數未在本次網站維護中重設。</p>';
- }
-
- let displayed = new Map();
- let context;
- async function render(next) {
-  context = next;
-  if (previousPage !== next.page) { selectedSection = ''; selectedQuest = ''; previousPage = next.page; }
-  const ticket = ++generation;
-  const key = next.page + '|' + next.query + '|' + scope + '|' + selectedSection + '|' + selectedQuest;
-  if (key !== lastKey) { offset = 0; lastKey = key; }
-  const content = document.getElementById('content');
-  document.getElementById('quest-category-filter').hidden = true;
-  document.getElementById('quest-priority').hidden = true;
-  document.getElementById('status-filter').hidden = true;
-  document.getElementById('dashboard-toolbar').hidden = false;
-  const search = document.getElementById('search');
-  search.disabled = false;
-  search.placeholder = '搜尋本頁完整來源，含歷史、ID、物品與人物…';
-  document.getElementById('clear-filters').disabled = false;
-  const manifest = next.data.sourceManifest;
-  const ids = next.page === 'overview' && next.query ? routing.sources : routing[next.page] || routing.sources;
-  if (next.page === 'overview' && !next.query) {
-   content.innerHTML = overview(next.data);
-   return;
-  }
-  content.innerHTML = '<p class="loading" role="status">正在讀取來源全文…</p>';
-  try {
-   const docs = await Promise.all(ids.map(id => {
-    const document = manifest.documents.find(row => row.id === id);
-    if (!document) throw new Error('來源' + id + '未列入本次同步');
-    return loadSource(document);
-   }));
-   if (ticket !== generation) return;
-   const words = next.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-   let rows = docs.flatMap(doc => doc.records).filter(row => words.length ? words.every(word => (row.body + ' ' + row.heading).toLocaleLowerCase().includes(word)) : scope === 'all' || !row.historical);
-   const seen = new Set();
-   rows = rows.filter(row => { const value = row.heading + '|' + row.body; if (seen.has(value)) return false; seen.add(value); return true; });
-   const headings = [...new Set(rows.map(row => row.heading))];
-   if (!headings.includes(selectedSection)) selectedSection = '';
-   if (selectedSection) rows = rows.filter(row => row.heading === selectedSection);
-   const classifyQuest = row => /飛天號.*急件|AIR-/.test(row.body) ? 'air' : /夢想.*專屬/.test(row.body) ? 'team' : /招募|REC-|TMP-R/.test(row.body) ? 'recruitment' : 'guild';
-   if (next.page === 'quests' && selectedQuest) rows = rows.filter(row => classifyQuest(row) === selectedQuest);
-   displayed = new Map(rows.map(row => [row.id, row]));
-   const visible = rows.slice(offset, offset + PAGE_SIZE);
-   const questControls = next.page === 'quests' ? '<div class="quest-category-filter">' + [['','全部'],['guild','一般委託'],['team','小隊專屬'],['air','飛行急件'],['recruitment','隊伍招募']].map(([id,label]) => '<button type="button" data-source-quest="' + id + '" aria-pressed="' + (selectedQuest === id) + '">' + label + '</button>').join('') + '</div><p class="info-banner">' + escape(/公會執行中\d+/.exec(manifest.summary)?.[0] || '正在進行與接洽狀態依本批各筆來源記錄') + '。本批未重列的舊任務可搜尋ID或切換歷史查閱。</p>' : '';
-   content.innerHTML = sourceSelector(manifest, ids) + questControls +
-    '<div class="source-controls"><label>查閱範圍 <select id="source-scope"><option value="latest">本批最新覆蓋</option><option value="all">全部沿用及歷史</option></select></label><span>' + (words.length ? '搜尋涵蓋完整來源原文 · ' : '') + number(rows.length) + ' 筆 · 點標題查看詳細</span></div>' +
-    '<label class="source-category-label">來源章節 <select id="source-section"><option value="">全部章節</option>' + headings.map(heading => '<option value="' + escape(heading) + '">' + escape(heading) + '</option>').join('') + '</select></label>' +
-    '<p class="source-coverage">本頁依來源原文呈現，歷史條目保留其版本。未在本批覆蓋段提及的舊資料可在「全部沿用及歷史」或搜尋中查閱；歷史收取及估價紀錄各保留原狀態。</p>' +
-    (next.page === 'inventory' ? '<p class="info-banner">來源23為分類現況清冊，來源20為進出與成交流水。已售出、移交、代管及估價以各筆原文辨識。點標題查看完整數量、地點與權屬。</p>' : '') +
-    '<div class="source-records">' + (visible.map(card).join('') || '<p class="empty">這個範圍沒有符合條件的紀錄。</p>') + '</div>' +
-    '<div class="source-pagination"><button class="small-btn" data-source-page="previous" ' + (offset === 0 ? 'disabled' : '') + '>上一頁</button><span>' + (rows.length ? offset + 1 : 0) + '–' + Math.min(offset + PAGE_SIZE, rows.length) + ' / ' + number(rows.length) + '</span><button class="small-btn" data-source-page="next" ' + (offset + PAGE_SIZE >= rows.length ? 'disabled' : '') + '>下一頁</button></div>';
-   document.getElementById('source-scope').value = scope;
-   document.getElementById('source-section').value = selectedSection;
-  } catch (error) {
-   if (ticket === generation) content.innerHTML = '<p class="empty" role="alert">來源載入失敗，請點選左側分頁重試。' + escape(error.message) + '</p>';
-  }
- }
- document.addEventListener('change', event => {
-  if (event.target.id === 'source-scope') { scope = event.target.value; render(context); }
-  if (event.target.id === 'source-section') { selectedSection = event.target.value; render(context); }
- });
- document.addEventListener('click', async event => {
-  const quest = event.target.closest('[data-source-quest]');
-  if (quest) { selectedQuest = quest.dataset.sourceQuest; render(context); }
-  const detail = event.target.closest('[data-source-record]');
-  if (detail) {
-   const row = displayed.get(detail.dataset.sourceRecord);
-   if (!row) return;
-   document.getElementById('inventory-dialog-title').textContent = row.title;
-   document.getElementById('inventory-dialog-body').innerHTML = '<p class="source-record-meta">' + escape(row.document.name) + ' · 第' + row.line + '行 · ' + escape(row.version) + (row.historical ? ' · 沿用／歷史' : ' · 本批') + '</p><h3>' + escape(row.heading) + '</h3>' + bodyHTML(row);
-   document.getElementById('inventory-dialog').showModal();
-  }
-  const pager = event.target.closest('[data-source-page]');
-  if (pager) { offset = Math.max(0, offset + (pager.dataset.sourcePage === 'next' ? PAGE_SIZE : -PAGE_SIZE)); render(context); document.getElementById('content').scrollIntoView({ block: 'start' }); }
-  const download = event.target.closest('[data-source-download]');
-  if (download) {
-   const doc = context.data.sourceManifest.documents.find(row => row.id === download.dataset.sourceDownload);
-   download.disabled = true;
-   try {
-    const result = await loadSource(doc);
-    const url = URL.createObjectURL(new Blob([result.text], { type: 'text/markdown;charset=utf-8' }));
-    const link = document.createElement('a'); link.href = url; link.download = doc.name; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-   } catch (error) { document.getElementById('notice').textContent = '下載失敗：' + error.message; }
-   finally { download.disabled = false; }
+ document.addEventListener('click',async event=>{
+  if(event.target.closest('#clear-filters')&&context){category='';offset=0;context={...context,query:''};render(context);return;}
+  const t=event.target.closest('[data-view-detail],[data-view-category],[data-view-page],[data-view-jump],[data-view-history],[data-source-view],[data-source-download]');if(!t||!context)return;
+  if(t.hasAttribute('data-view-detail')){const r=displayed.get(t.dataset.viewDetail);if(r)showDetail(r);}
+  if(t.hasAttribute('data-view-category')){category=t.dataset.viewCategory;render(context);}
+  if(t.hasAttribute('data-view-page')){offset=Math.max(0,offset+Number(t.dataset.viewPage));render(context);$('content').scrollIntoView({block:'start'});}
+  if(t.hasAttribute('data-view-jump'))document.querySelector(`#nav [data-page="${t.dataset.viewJump}"]`)?.click();
+  if(t.hasAttribute('data-view-history')){history=t.dataset.viewHistory==='true';category='';render(context);}
+  if(t.hasAttribute('data-source-view')||t.hasAttribute('data-source-download')){
+   const doc=context.data.sourceManifest.documents.find(d=>d.id===(t.dataset.sourceView||t.dataset.sourceDownload));if(!doc)return;t.disabled=true;
+   try{const text=await loadSource(doc);if(t.hasAttribute('data-source-download')){const url=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=doc.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}else{const line=Number(t.dataset.sourceLine||0);$('inventory-dialog-title').textContent=doc.title;$('inventory-dialog-body').innerHTML=`<p class="view-footnote">${esc(doc.name)}${line?` · 第${line}行附近`:''}</p><pre class="view-original">${esc(line?text.split('\n').slice(Math.max(0,line-4),line+12).join('\n'):text)}</pre>`;if(!$('inventory-dialog').open)$('inventory-dialog').showModal();}}catch(e){$('notice').hidden=false;$('notice').textContent=e.message;}finally{t.disabled=false;}
   }
  });
- return { render, splitRecords };
+ return {render};
 })();

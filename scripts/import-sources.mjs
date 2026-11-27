@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { resolve, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import { buildCurrentView } from './build-current-view.mjs';
 
 const args = process.argv.slice(2);
 const option = (key, fallback) => args.includes(key) ? args[args.indexOf(key) + 1] : fallback;
@@ -73,13 +74,15 @@ if (!scene) throw new Error('06缺少最新場景。');
 data.snapshot = { ...data.snapshot, gameDay: batch.day, gameTime: batch.time, location: scene, officialSave: version, baseline: `第${batch.day}日${batch.time}`, scope: '指定九份MD完整原文；最新覆蓋層優先，歷史分區查閱', detailIndex: documents[1].name, npcIndex: documents[4].name, incrementalCounter: null, fullCounter: null };
 data.hero = { name: '澈', gender: '男性', identity: '25歲穿越者／非勇者／世襲赤狼伯爵', rank: 'A', cashCopper: cash, reservedCopper: reserve, availableCopper: available, advancement: { qualified: Number(progress[1]), qualifiedTarget: Number(progress[2]), hard: Number(progress[3]), hardTarget: Number(progress[4]), note: '來源標為確認下限；兩界公會分開記錄' }, abilities: [], chips: [], currentLocation: scene, status: '健康無傷、整夜未眠、已午餐。完整能力與裝備依來源06查閱。' };
 data.sourceManifest = { version: 1, importedAt: new Date().toISOString(), gameDay: batch.day, gameTime: batch.time, saveVersion: version, documents, contentHash: digest(documents.map(row => row.sha256).join('|')), formalSaveReceipt: '來源註明全批上傳成功後生效，本次未獨立取得檔案庫回執。', summary: current };
+const reviewPath = option('--review', new URL('./dashboard-review.json', import.meta.url));
+data.dashboard = buildCurrentView(texts, data.sourceManifest, JSON.parse(await readFile(reviewPath,'utf8')));
 data.currentScene = { location: scene, details: current, source: documents[1].name };
 data.latestEvents = [];
 const event = { id: `EV-SOURCE-${version}-${batch.day}-${batch.time.replace(':', '')}`, day: batch.day, time: batch.time, title: `${version}最新接續與九類來源更新`, summary: `最新場景：${scene}`, details: current, source: documents[1].name };
 data.timeline = [...(data.timeline || []).filter(row => row.id !== event.id), event];
 data.sync = { ...data.sync, lastGameDay: batch.day, lastGameTime: batch.time, lastSourceSave: version, status: '來源資料已匯入，發布結果以GitHub部署回執為準', turnsSinceSuccessfulSync: 0, triggerOnFormalSave: true, intervalTurns: 20, note: '網站維護同步；正式遊戲計數依原存檔回執，本次不推斷歸零。', timelineVerifiedThrough: { gameDay: batch.day, gameTime: batch.time }, commitmentsVerifiedThrough: { gameDay: batch.day, gameTime: batch.time, source: documents[1].name }, researchVerifiedThrough: { gameDay: batch.day, gameTime: batch.time, source: documents[3].name } };
 const pages = ['overview', 'characters', 'equipment', 'inventory', 'prices', 'quests', 'player-commissions', 'research', 'logistics', 'workforce', 'sidelines', 'npcs', 'commitments', 'timeline', 'properties', 'travel', 'sources'];
-data.sync.dashboardReview = { id: `SOURCE-${version}-${data.sourceManifest.contentHash.slice(0, 12)}-${Date.now()}`, gameDay: batch.day, gameTime: batch.time, sections: Object.fromEntries(pages.map(page => [page, '來源全文模式；09份MD及其內建歷史完整保留，按頁面對應來源查閱；舊結構資料保留為歷史。'])) };
+data.sync.dashboardReview = { id: `VIEW-${version}-${data.sourceManifest.contentHash.slice(0, 12)}-${Date.now()}`, gameDay: batch.day, gameTime: batch.time, sections: Object.fromEntries(pages.map(page => [page, '分類現況清單與來源錨點已整理；歷史交易及來源全文獨立；不把原文段落當作現況項目。'])) };
 const arrays = { timeline: 'timelineIds', quests: 'questIds', inventory: 'inventoryIds', commitments: 'commitmentIds', research: 'researchIds', characters: 'characterIds', equipment: 'equipmentIds', prices: 'priceIds', logistics: 'logisticsIds', workforce: 'workforceIds', sidelines: 'sidelineIds', npcs: 'npcIds' };
 const changeSet = {};
 for (const [key, receipt] of Object.entries(arrays)) {
