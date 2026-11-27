@@ -8,14 +8,17 @@ const TABS={
  prices:["永久商品價格","已成交商品永久標價、實付與歷史條件；不是新交易。"],
  quests:["任務與委託","先看手上的任務與接洽進度，再依公會公告四區查閱紀錄。"],
  "player-commissions":["玩家委託","查閱澈發布的委託、懸賞條件、已付款項及待核實線索。"],
- research:["夢想工坊","研究里程碑、製造日期、實際成果與未結驗收。"],
+ research:["工程與研究","來源08的研究、工程、實際成果、交付與未結事項。"],
  logistics:["夢想物流","飛天號、貨車、分行及配車情況。"],
  workforce:["夢想人力","道路工程、人力派遣、款項與待確認進度。"],
- sidelines:["世界支線","白樺莊園、星環、界錨、北境封印及其他支線。"],
- npcs:["NPC永久名冊","重要角色關係、職責、最近確認資訊；非全部歷史名冊。"],
+ sidelines:["第二船塢與雙界域","來源22的第二船塢、PC05界域及相關追蹤。"],
+ npcs:["NPC永久名冊","來源12與03的人物、場所、知情範圍及歷史。"],
  commitments:["承諾與待辦","承諾是已答應履行的事項。待辦是仍需行動、等待結果或核對的事項。"],
  "personal-todos":["我的待辦","新增自己的追蹤事項，可填寫遊戲期限與備註。待辦儲存在此瀏覽器。"],
- timeline:["事件時間軸","按遊戲日回顧事件。點開任一事件，即可查看經過、人物、結果與來源。"]
+ timeline:["事件時間軸","依來源20與06查閱各版本的事件、交易及接續紀錄。"],
+ properties:["產權與管家","來源07的產權、居所、管家及待購資料。"],
+ travel:["旅行收穫","來源23的物品分類現況清冊。"],
+ sources:["九份來源全文","03、06、07、08、12、20、21、22、23完整原文與歷史。"]
 };
 let DATA=null,page="overview",query="",filter="",questFilter="";
 let loadSequence=0,loadedPayload="";
@@ -133,6 +136,7 @@ function pageRows(){
 }
 
 function refreshPageFilters(){
+ if(DATA?.sourceManifest){render();return;}
  const rows=pageRows();
  setStatusOptions(rows);
  if(page==="quests"){
@@ -288,6 +292,7 @@ function setStatusOptions(rows){
  select.value=values.includes(v)?v:""; filter=select.value;
 }
 function currentCounters(){
+ if(DATA?.sourceManifest)return '來源 '+DATA.snapshot.officialSave+'｜正式計數依遊戲存檔回執';
  return '看板同步 '+DATA.sync.turnsSinceSuccessfulSync+'/'+DATA.sync.intervalTurns+
         '｜正式增量 '+DATA.snapshot.incrementalCounter+'/25｜完整 '+DATA.snapshot.fullCounter+'/50';
 }
@@ -573,6 +578,7 @@ function render(){
  $("quest-category-filter").hidden=page!=="quests";
  $("quest-priority").hidden=page!=="quests";
  if(personal||!DATA)return;
+ if(DATA.sourceManifest){window.SourceDashboard.render({data:DATA,page,query});return;}
  const rows=pageRows();
  const showToolbar=page!=="overview";
  const placeholder=page==="timeline"?"搜尋事件、人物、地點或任務 ID…":"搜尋名稱、任務ID、物品位置、NPC或研究…";
@@ -672,3 +678,4 @@ async function load(){
  }
 }
 document.addEventListener("DOMContentLoaded",()=>{init();render();load()});
+

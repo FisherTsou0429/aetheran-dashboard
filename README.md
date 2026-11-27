@@ -1,5 +1,21 @@
 # 艾瑟蘭世界管理中心
 
+## 第329日21:02來源重建
+
+網站以03、06、07、08、12、20、21、22、23九份同批MD建立內容。`data/latest.json`的`sourceManifest`指定來源、版本、時點及SHA-256，各分頁直接查閱對應來源原文。本批覆蓋與歷史分區顯示，搜尋可涵蓋完整原文，點擊標題查看詳細內容。07為產權與管家、08為工程研究、23為旅行收穫分類，依本批來源實際用途映射。
+
+現有結構化陣列留存舊版歷史，來源模式下顯示以九份MD為準。瀏覽器「我的待辦」仍使用原localStorage。
+
+每次正式完整存檔成功後，由執行存檔的遊戲對話依AGENTS.md匯入九份同批來源，提交全部新增來源封包及manifest，通過資料與來源雜湊檢查後發布。匯入指令如下。
+
+```sh
+node scripts/import-sources.mjs --sources 本批MD資料夾 --previous 上版latest.json --output data/latest.json
+node scripts/check-gh-sync.mjs 上版latest.json data/latest.json
+node scripts/check-source-snapshot.mjs data/latest.json
+```
+
+下列第一版說明保留建站歷史，來源模式以本節及最新同步規則為準。
+
 《艾瑟蘭異界物語：新世界》玩家使用的**公開、免費、唯讀**查詢看板。此網站不是另一套遊戲系統，也不是官方存檔。
 
 - [網站入口](https://fishertsou0429.github.io/aetheran-dashboard/)
@@ -46,3 +62,4 @@
 **第一版是來源已核對的重要項目索引，不代表完整存檔內每一筆歷史物品都已逐條匯入。** 第97日專題中提及的人力及星環事項會明確保留來源日期，不自動聲稱第191日仍是同一進度。未列出項目不可自動刪除；後續應以V119與歷史附錄持續擴充清單。
 
 資料是公開的，請勿將真實個資、存取憑證、密碼或API密鑰放進JSON或網站程式。
+
